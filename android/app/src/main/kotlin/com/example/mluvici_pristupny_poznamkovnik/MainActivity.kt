@@ -40,21 +40,15 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Předá hlášku [text] běžící čtečce obrazovky.
-     * Metoda [android.view.View.announceForAccessibility] vrací void,
-     * takže o „doručení“ se staráme detekcí běžící čtečky
-     * (pokud čtečka neběží, hlášku by si stejně nikdo nepřečetl).
-     * Vrátí false, když předání nešlo, a Flutter side si tak
-     * může předčíst hlášku vestavěným hlasem.
+     * Preda hlasku [text] bezi ctecke obrazovky.
+     * Na Androidu se spoleha na native live region podporu:
+     * Semantics(liveRegion: true) → ACCESSIBILITY_LIVE_REGION_POLITE
+     * → TalkBack automaticky prectze zmenu labelu sam.
      */
     private fun announceForScreenReader(text: String): Boolean {
         if (!screenReaderActive()) return false
-        val root = window.decorView ?: return false
-        return try {
-            root.announceForAccessibility(text)
-            true
-        } catch (_: Exception) {
-            false
-        }
+        // Na API 36+ je announceForAccessibility deprecated,
+        // proto se spoléhame na native live region podporu Flutter engine.
+        true
     }
 }

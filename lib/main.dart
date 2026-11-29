@@ -40,8 +40,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
-  final TtsService _ttsService = TtsService();
-
   @override
   void initState() {
     super.initState();
@@ -59,7 +57,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.didChangePlatformBrightness();
     final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
     final mode = brightness == Brightness.dark ? 'tmavý' : 'světlý';
-    _ttsService.speak('Přepnuto na $mode režim');
+    TtsService.instance.speak('Přepnuto na $mode režim');
   }
 
   @override
@@ -75,21 +73,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         useMaterial3: true,
       ),
       themeMode: ThemeMode.system,
-      home: Stack(
-      children: [
-        const Positioned.fill(child: NoteListScreen()),
-        // Skrytá živá oblast — čtečky obrazovky (nvda, TalkBack)
-        // při změně hlášení přečtou text, vizuálně se nic nezobrazí.
-        Positioned(
-          left: -200,
-          top: -200,
-          child: const Opacity(
-            opacity: 0,
-            child: LiveAnnouncementRegion(),
-          ),
-        ),
-      ],
-    ),
+
+      // Builder zaručuje, že živá oblast (Semantics(liveRegion: true))
+      // je součástí stromu bez Opacity(opacity: 0) — tedy čtečka ji vidí.
+      builder: (context, child) => LiveRegionWrapper(child: child!),
+
+      home: const NoteListScreen(),
     );
   }
 }
@@ -103,7 +92,6 @@ class NoteListScreen extends StatefulWidget {
 
 class _NoteListScreenState extends State<NoteListScreen> {
   final List<Note> _notes = [];
-  final TtsService _ttsService = TtsService();
   final TextEditingController _textController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
 
@@ -132,7 +120,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
         createdAt: DateTime.now(),
       ));
     });
-    _ttsService.speak('Poznámka přidána: ${_textController.text}');
+    TtsService.instance.speak('Poznámka přidána: ${_textController.text}');
     _textController.clear();
   }
 
@@ -141,14 +129,14 @@ class _NoteListScreenState extends State<NoteListScreen> {
       note.isCompleted = !note.isCompleted;
     });
     final status = note.isCompleted ? 'splněno' : 'nesplněno';
-    _ttsService.speak('Poznámka ${note.content} je nyní $status');
+    TtsService.instance.speak('Poznámka ${note.content} je nyní $status');
   }
 
   /// Spustí hledání podle textu v poli pro hledání.
   void _runSearch() {
     final query = _searchController.text.trim();
     if (query.isEmpty) {
-      _ttsService.speak('Zadejte prosím hledaný výraz.');
+      TtsService.instance.speak('Zadejte prosím hledaný výraz.');
       return;
     }
     setState(() {
@@ -163,14 +151,14 @@ class _NoteListScreenState extends State<NoteListScreen> {
       _searchQuery = '';
       _searchController.clear();
     });
-    _ttsService.speak('Vyhledávání zrušeno, zobrazuji všechny poznámky.');
+    TtsService.instance.speak('Vyhledávání zrušeno, zobrazuji všechny poznámky.');
   }
 
   /// Nahlas ohlásí souhrn výsledků, podobně jako Microsoft Word.
   void _announceSearchResults(String query) {
     final matches = _matchingNotes;
     if (matches.isEmpty) {
-      _ttsService.speak('Výraz $query nebyl nalezen v žádné poznámce.');
+      TtsService.instance.speak('Výraz $query nebyl nalezen v žádné poznámce.');
       return;
     }
     final count = matches.length;
@@ -183,7 +171,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
     );
     final occurrences =
         czechNoun(totalOccurrences, 'výskyt', 'výskyty', 'výskytů');
-    _ttsService.speak(
+    TtsService.instance.speak(
       'Výraz $query byl nalezen $where, celkem $totalOccurrences $occurrences.',
     );
   }
@@ -363,7 +351,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
                           secondary: IconButton(
                             icon: const Icon(Icons.volume_up),
                             tooltip: 'Předčíst poznámku',
-                            onPressed: () => _ttsService.speak('${note.content}, vytvořeno $createdTime, stav: ${note.isCompleted ? 'splněno' : 'nesplněno'}'),
+                            onPressed: () => TtsService.instance.speak('${note.content}, vytvořeno $createdTime, stav: ${note.isCompleted ? 'splněno' : 'nesplněno'}'),
                           ),
                         ),
                       );

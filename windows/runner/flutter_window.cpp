@@ -27,6 +27,11 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  // Přístupnostní most: detekce běžící čtečky obrazovky a předávání
+  // hlášek do ní přes UIA notifikační událost.
+  accessibility_channel_ = std::make_unique<AccessibilityChannel>(
+      flutter_controller_->engine()->messenger(), GetHandle());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -40,6 +45,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  // Zrušit odběr metody dřív než engine, který drží messenger.
+  accessibility_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

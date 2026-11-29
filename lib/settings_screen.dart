@@ -13,7 +13,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final TtsService _ttsService = TtsService();
   final AccessibilityBridge _accessibility = AccessibilityBridge();
 
   /// Stav běžícího screen readeru; null = zatím se zjistuje.
@@ -38,7 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _onScreenReaderAnnouncementsChanged(bool value) {
     AppSettings.instance.setUseScreenReaderAnnouncements(value);
     setState(() {});
-    _ttsService.speak(
+    TtsService.instance.speak(
       value
           ? 'Odesílání hlášek přes čtečku obrazovky zapnuto.'
           : 'Odesílání hlášek přes čtečku obrazovky vypnuto.',
