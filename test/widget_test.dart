@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mluvici_pristupny_poznamkovnik/announcer.dart';
 import 'package:mluvici_pristupny_poznamkovnik/app_settings.dart';
 import 'package:mluvici_pristupny_poznamkovnik/main.dart';
+import 'package:mluvici_pristupny_poznamkovnik/note.dart';
+import 'package:mluvici_pristupny_poznamkovnik/note_store.dart';
 import 'package:mluvici_pristupny_poznamkovnik/settings_screen.dart';
 import 'package:mluvici_pristupny_poznamkovnik/tts_service.dart';
 
@@ -20,6 +22,10 @@ void main() {
   final List<String> spoken = [];
   /// Hlášky předané čtečce přes nativní kanál (používá se na Windows).
   final List<String> announced = [];
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
   /// Po každém testu vrátí nastavení do původního stavu,
   /// aby se nehodnoty nešířily mezi testy.
@@ -450,5 +456,80 @@ void main() {
       find.widgetWithText(TextField, 'Hledat'),
     );
     expect(searchField.focusNode?.hasFocus, isTrue);
+  });
+
+  testWidgets('Přepnutí splnění aktualizuje sémantiku checked a hlas',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
+    await tester.pumpWidget(const MyApp());
+
+    await addNote(tester, 'Zavřít okno');
+
+    var node = tester.getSemantics(find.text('Zavřít okno'));
+    while (node.parent != null && !node.label.contains('Poznámka: Zavřít okno')) {
+      node = node.parent!;
+    }
+    expect(node.label, contains('Nesplněno, je potřeba dokončit.'));
+    expect(node.flagsCollection.isChecked.toString(), contains('isFalse'));
+
+    await tester.tap(find.text('Zavřít okno'));
+    await tester.pump();
+
+    node = tester.getSemantics(find.text('Zavřít okno'));
+    while (node.parent != null && !node.label.contains('Poznámka: Zavřít okno')) {
+      node = node.parent!;
+    }
+    expect(node.label, contains('Splněno.'));
+    expect(node.flagsCollection.isChecked.toString(), contains('isTrue'));
+    expect(
+      spoken.join(' | '),
+      contains('Poznámka Zavřít okno je nyní splněno'),
+    );
+  });
+
+  testWidgets('Poznámky se po restartu obrazovky znovu načtou z úložiště',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
+    await tester.pumpWidget(const MyApp());
+
+    await addNote(tester, 'Přežije restart');
+    await tester.pump();
+    // Dokončí asynchronní zápis do SharedPreferences.
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final loaded = await NoteStore.instance.load();
+    expect(loaded.single.content, 'Přežije restart');
+
+    await tester.pumpWidget(MyApp(initialNotes: loaded));
+    expect(find.text('Přežije restart'), findsOneWidget);
+  });
+
+  testWidgets('MyApp zobrazí poznámky předané z trvalého úložiště',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
+    await tester.pumpWidget(
+      MyApp(
+        initialNotes: [
+          Note(
+            id: 'stored',
+            content: 'Uložená poznámka',
+            isCompleted: true,
+            createdAt: DateTime(2024, 6, 1, 12),
+          ),
+        ],
+      ),
+    );
+
+    expect(find.text('Uložená poznámka'), findsOneWidget);
+    var node = tester.getSemantics(find.text('Uložená poznámka'));
+    while (node.parent != null &&
+        !node.label.contains('Poznámka: Uložená poznámka')) {
+      node = node.parent!;
+    }
+    expect(node.flagsCollection.isChecked.toString(), contains('isTrue'));
   });
 }

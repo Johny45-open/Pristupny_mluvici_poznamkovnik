@@ -4,17 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'announcer.dart';
 import 'app_settings.dart';
+import 'import_export_screen.dart';
 import 'note.dart';
+import 'note_store.dart';
 import 'settings_screen.dart';
 import 'tts_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppSettings.instance.load();
+  final initialNotes = await NoteStore.instance.load();
   // Detekce čtečky obrazovky ať běží od startu, aby první hlášky
   // nečekaly na zjištění stavu.
   unawaited(TtsService.instance.ensureInitialized());
-  runApp(const MyApp());
+  runApp(MyApp(initialNotes: initialNotes));
 }
 
 /// Vrátí počet výskytů (bez překrývání) dotazu [query] v textu [text],
@@ -38,7 +41,10 @@ String czechNoun(int n, String singular, String few, String many) =>
     n == 1 ? singular : (n >= 2 && n <= 4 ? few : many);
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.initialNotes = const []});
+
+  /// Poznámky načtené z trvalého úložiště před startem UI.
+  final List<Note> initialNotes;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -92,20 +98,22 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       // je součástí stromu bez Opacity(opacity: 0) — tedy čtečka ji vidí.
       builder: (context, child) => LiveRegionWrapper(child: child!),
 
-      home: const NoteListScreen(),
+      home: NoteListScreen(initialNotes: widget.initialNotes),
     );
   }
 }
 
 class NoteListScreen extends StatefulWidget {
-  const NoteListScreen({super.key});
+  const NoteListScreen({super.key, this.initialNotes = const []});
+
+  final List<Note> initialNotes;
 
   @override
   State<NoteListScreen> createState() => _NoteListScreenState();
 }
 
 class _NoteListScreenState extends State<NoteListScreen> {
-  final List<Note> _notes = [];
+  late final List<Note> _notes = List<Note>.from(widget.initialNotes);
   final TextEditingController _textController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFieldFocusNode = FocusNode();
@@ -124,6 +132,10 @@ class _NoteListScreenState extends State<NoteListScreen> {
     _firstResultFocusNode.dispose();
     _cancelSearchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _persistNotes() {
+    unawaited(NoteStore.instance.save(_notes));
   }
 
   bool get _searching => _searchQuery.isNotEmpty;
@@ -151,6 +163,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
         createdAt: DateTime.now(),
       ));
     });
+    _persistNotes();
     TtsService.instance.speak('Poznámka přidána: ${_textController.text}');
     _textController.clear();
   }
@@ -159,6 +172,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
     setState(() {
       note.isCompleted = !note.isCompleted;
     });
+    _persistNotes();
     final status = note.isCompleted ? 'splněno' : 'nesplněno';
     TtsService.instance.speak('Poznámka ${note.content} je nyní $status');
   }
@@ -274,6 +288,27 @@ class _NoteListScreenState extends State<NoteListScreen> {
         title: const Text('Můj poznámkovník'),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
+          IconButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ImportExportScreen(
+                    notes: _notes,
+                    onNotesChanged: (updatedNotes) {
+                      setState(() {
+                        _notes
+                          ..clear()
+                          ..addAll(updatedNotes);
+                      });
+                      _persistNotes();
+                    },
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.import_export),
+            tooltip: 'Import a export poznámek',
+          ),
           IconButton(
             onPressed: () {
               Navigator.of(context).push(
