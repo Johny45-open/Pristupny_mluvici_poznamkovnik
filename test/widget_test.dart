@@ -1,23 +1,34 @@
+import 'dart:async';
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mluvici_pristupny_poznamkovnik/announcer.dart';
 import 'package:mluvici_pristupny_poznamkovnik/app_settings.dart';
 import 'package:mluvici_pristupny_poznamkovnik/main.dart';
 import 'package:mluvici_pristupny_poznamkovnik/settings_screen.dart';
+import 'package:mluvici_pristupny_poznamkovnik/tts_service.dart';
 
 void main() {
   const MethodChannel ttsChannel = MethodChannel('flutter_tts');
   const MethodChannel a11yChannel =
       MethodChannel('com.example.mluvici_pristupny_poznamkovnik/accessibility');
   final List<String> spoken = [];
-  /// Hlášky předané čtečce obrazovky (metoda announce).
+  /// Hlášky předané čtečce přes nativní kanál (používá se na Windows).
   final List<String> announced = [];
 
-  /// Po každém testu vrací nastavení do původního stavu,
-  /// aby se nešířilo mezi testy.
+  /// Po každém testu vrátí nastavení do původního stavu,
+  /// aby se nehodnoty nešířily mezi testy.
   tearDown(() {
-    AppSettings.instance.setUseScreenReaderAnnouncements(false);
+    AppSettings.instance.setScreenReaderMode(ScreenReaderMode.auto);
+    TtsService.instance.resetScreenReaderDetection();
+    Announcer.instance.reset();
+    spoken.clear();
+    announced.clear();
   });
 
   /// Nahradí TTS kanál falešnou verzí a zachytí všechna čtená hlášení.
@@ -57,6 +68,20 @@ void main() {
     );
   }
 
+  /// Detekce čtečky, která nikdy nedoběhne (simulace zaseknutého nativu).
+  void mockHangingDetection(WidgetTester tester) {
+    announced.clear();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      a11yChannel,
+      (MethodCall call) async {
+        if (call.method == 'screenReaderActive') {
+          return Completer<bool?>().future;
+        }
+        return null;
+      },
+    );
+  }
+
   /// Zadeje a přidá novou poznámku přes existující UI.
   Future<void> addNote(WidgetTester tester, String content) async {
     await tester
@@ -82,9 +107,36 @@ void main() {
     expect(czechNoun(7, 'výskyt', 'výskyty', 'výskytů'), 'výskytů');
   });
 
+  test('Starší přepínač „Hlášení přes čtečku“ se převede na režim', () async {
+    // Vypnutý přepínač = režim vypnuto (stejné chování: vždy hlas).
+    SharedPreferences.setMockInitialValues({
+      'screenReaderAnnouncements': false,
+    });
+    await AppSettings.instance.load();
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.off);
+
+    // Zapnutý přepínač = režim automaticky (hlášky čtečce, jinak hlas).
+    SharedPreferences.setMockInitialValues({
+      'screenReaderAnnouncements': true,
+    });
+    await AppSettings.instance.load();
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.auto);
+
+    // Nový klíč má přednost před starým.
+    SharedPreferences.setMockInitialValues({'screenReaderMode': 'on'});
+    await AppSettings.instance.load();
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.on);
+
+    // Neznámá hodnota spadne na výchozí režim.
+    SharedPreferences.setMockInitialValues({'screenReaderMode': 'blbost'});
+    await AppSettings.instance.load();
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.auto);
+  });
+
   testWidgets('Přidá a zobrazí novou poznámku a nahlas to oznámí',
       (WidgetTester tester) async {
     await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
     await tester.pumpWidget(const MyApp());
 
     await addNote(tester, 'Koupit koláčky');
@@ -99,6 +151,7 @@ void main() {
   testWidgets('Hledání najde poznámku, ohlásí místo a počet výskytů',
       (WidgetTester tester) async {
     await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
     await tester.pumpWidget(const MyApp());
 
     await addNote(tester, 'Koupit koláčky a mléko');
@@ -151,6 +204,7 @@ void main() {
   testWidgets('Prázdný výsledek hledání se čte a dá se zrušit',
       (WidgetTester tester) async {
     await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
     await tester.pumpWidget(const MyApp());
 
     await addNote(tester, 'Káva se mlékem');
@@ -175,17 +229,18 @@ void main() {
     expect(find.text('Káva se mlékem'), findsOneWidget);
   });
 
-  testWidgets('Zapnuta čtečka: hláška jde čtečce obrazovky, ne TTS',
+  testWidgets(
+      'Režim automaticky a běžící čtečka: hláška jde čtečce, ne TTS',
       (WidgetTester tester) async {
     await mockTts(tester);
     mockAccessibility(tester, screenReaderActive: true);
-    AppSettings.instance.setUseScreenReaderAnnouncements(true);
+    // Výchozí režim je automaticky.
 
     await tester.pumpWidget(const MyApp());
     await addNote(tester, 'Zpráva pro čtečku');
 
     expect(
-      announced,
+      Announcer.instance.text,
       contains('Poznámka přidána: Zpráva pro čtečku'),
     );
     expect(
@@ -194,62 +249,206 @@ void main() {
     );
   });
 
-  testWidgets('Zapnuta čtečka, ale neběží: hláška je čtená vestsaveným hlasem',
+  testWidgets('Režim automaticky a neběžící čtečka: hláška je hlasem',
       (WidgetTester tester) async {
     await mockTts(tester);
     mockAccessibility(tester, screenReaderActive: false);
-    AppSettings.instance.setUseScreenReaderAnnouncements(true);
 
     await tester.pumpWidget(const MyApp());
     await addNote(tester, 'Zpět na hlas');
 
-    expect(announced, isEmpty);
-    expect(spoken, contains('Poznámka přidána: Zpět na hlas'));
+    expect(
+      spoken,
+      contains('Poznámka přidána: Zpět na hlas'),
+    );
+    expect(
+      Announcer.instance.text,
+      isNot(contains('Poznámka přidána: Zpět na hlas')),
+    );
   });
 
-  testWidgets('Předání čtečce selže: hláška je čtená vestsaveným hlasem',
+  testWidgets(
+      'Režim zapnuto: hláška jde čtečce, i když čtečka neprávě neběží',
       (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
+    AppSettings.instance.setScreenReaderMode(ScreenReaderMode.on);
+
+    await tester.pumpWidget(const MyApp());
+    await addNote(tester, 'Pro čtečku i bez ní');
+
+    expect(
+      Announcer.instance.text,
+      contains('Poznámka přidána: Pro čtečku i bez ní'),
+    );
+    expect(spoken, isEmpty);
+  });
+
+  testWidgets(
+      'Režim vypnuto: hláška je hlasem, i když čtečka běží',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: true);
+    AppSettings.instance.setScreenReaderMode(ScreenReaderMode.off);
+
+    await tester.pumpWidget(const MyApp());
+    await addNote(tester, 'Jen vestavěný hlas');
+
+    expect(
+      spoken,
+      contains('Poznámka přidána: Jen vestavěný hlas'),
+    );
+    expect(
+      Announcer.instance.text,
+      isNot(contains('Poznámka přidána: Jen vestavěný hlas')),
+    );
+  });
+
+  testWidgets(
+      'Režim automaticky a ještě nedoběhlá detekce: aplikace mlčí',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockHangingDetection(tester);
+
+    await tester.pumpWidget(const MyApp());
+    await addNote(tester, 'Němá hláška');
+    // Dost času na vypršení čekání na detekci (500 ms).
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(spoken, isEmpty);
+    expect(
+      Announcer.instance.text,
+      isNot(contains('Poznámka přidána')),
+    );
+  });
+
+  testWidgets(
+      'Na Windows selže UIA oznámení: hláška jde živou oblastí čtečky',
+      (WidgetTester tester) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+
     await mockTts(tester);
     mockAccessibility(
       tester,
       screenReaderActive: true,
       announceSucceeds: false,
     );
-    AppSettings.instance.setUseScreenReaderAnnouncements(true);
+    AppSettings.instance.setScreenReaderMode(ScreenReaderMode.on);
 
     await tester.pumpWidget(const MyApp());
-    await addNote(tester, 'Selhalo odeslání');
+    await addNote(tester, 'Selhalo UIA');
 
-    expect(announced, contains('Poznámka přidána: Selhalo odeslání'));
-    expect(spoken, contains('Poznámka přidána: Selhalo odeslání'));
+    // Nativní kanál selhal, hláška zůstala u čtečky (živá oblast).
+    expect(announced, contains('Poznámka přidána: Selhalo UIA'));
+    expect(
+      Announcer.instance.text,
+      contains('Poznámka přidána: Selhalo UIA'),
+    );
+    expect(spoken, isEmpty);
   });
 
-  testWidgets('Přepínač v nastavení zapne a vypne hlášení čtečkou',
+  testWidgets('Přidání poznámky má pro čtečku popisky a odezvu',
       (WidgetTester tester) async {
     await mockTts(tester);
     mockAccessibility(tester, screenReaderActive: false);
-    AppSettings.instance.setUseScreenReaderAnnouncements(false);
+    await tester.pumpWidget(const MyApp());
 
-    await tester.pumpWidget(MaterialApp(home: const SettingsScreen()));
+    // Pole i tlačítko jsou v accessible stromě – čtečka vidí jejich text.
+    expect(find.text('Nová poznámka'), findsOneWidget);
+    expect(find.byTooltip('Přidat poznámku'), findsOneWidget);
 
-    final switchFinder = find.byType(Switch);
-    expect(AppSettings.instance.useScreenReaderAnnouncements, isFalse);
+    // Prázdné pole: stisk buttonu se nesmí ztratit v tichu.
+    // Bez odezvy by nevidící uživatel netušil, že nic se nestalo.
+    await tester.tap(find.byTooltip('Přidat poznámku'));
+    await tester.pump();
+    expect(
+      spoken.join(' | '),
+      contains('Nejdřív zadejte text poznámky.'),
+    );
+    // Žádná notifikace se neobjeví – jen TTS hláška.
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
+  });
+
+  testWidgets('V nastavení se režim čtečky přepíná a nahlas hlásí',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: false);
+    AppSettings.instance.setScreenReaderMode(ScreenReaderMode.auto);
+
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+
     expect(find.text('Nastavení'), findsOneWidget);
+    expect(find.text('Režim čtečky obrazovky'), findsOneWidget);
+    expect(find.text('Čtečka obrazovky: neaktivní'), findsOneWidget);
 
-    await tester.tap(switchFinder);
+    // Zapnuto → hláška jde čtečce (živá oblast), ne hlasem.
+    await tester.tap(find.text('Zapnuto'));
     await tester.pump();
-    expect(AppSettings.instance.useScreenReaderAnnouncements, isTrue);
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.on);
     expect(
-      spoken.join(' | '),
-      contains('Odesílání hlášek přes čtečku obrazovky zapnuto.'),
+      Announcer.instance.text,
+      contains('Režim čtečky: zapnuto'),
     );
 
-    await tester.tap(switchFinder);
+    // Vypnuto → hlášku čte vestavěný hlas.
+    await tester.tap(find.text('Vypnuto'));
     await tester.pump();
-    expect(AppSettings.instance.useScreenReaderAnnouncements, isFalse);
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.off);
     expect(
       spoken.join(' | '),
-      contains('Odesílání hlášek přes čtečku obrazovky vypnuto.'),
+      contains('Režim čtečky: vypnuto'),
     );
+
+    // Zpět na automaticky → čtečka neběží, takže hlasem.
+    await tester.tap(find.text('Automaticky'));
+    await tester.pump();
+    expect(AppSettings.instance.screenReaderMode, ScreenReaderMode.auto);
+    expect(
+      spoken.join(' | '),
+      contains('Režim čtečky: automaticky'),
+    );
+  });
+
+  testWidgets(
+      'Po vyhledání přejde fokus klávesnice na první výsledek a je viditelný pro čtečku',
+      (WidgetTester tester) async {
+    await mockTts(tester);
+    mockAccessibility(tester, screenReaderActive: true);
+    await tester.pumpWidget(const MyApp());
+
+    await addNote(tester, 'Nakoupit rohlíky');
+    await addNote(tester, 'Zavolat lékaři');
+
+    await tester.enterText(find.widgetWithText(TextField, 'Hledat'), 'lékař');
+    await tester.tap(find.byTooltip('Hledat'));
+    await tester.pump();
+    await tester.pump();
+
+    // Fokus klávesnice je na první nalezené poznámce a její sémantický uzel je fokusovaný.
+    var node = tester.getSemantics(find.text('Zavolat lékaři'));
+    while (node.parent != null && !node.label.contains('Výsledek 1 z 1')) {
+      node = node.parent!;
+    }
+    expect(node.label, contains('Výsledek 1 z 1'));
+    expect(node.flagsCollection.isFocused, Tristate.isTrue);
+
+    // Tlačítko pro předčtení poznámky zůstává v sémantickém stromu viditelné.
+    final speakNode =
+        tester.getSemantics(find.byTooltip('Předčíst poznámku'));
+    expect(speakNode.flagsCollection.isButton, isTrue);
+    expect(speakNode.tooltip, 'Předčíst poznámku');
+
+    // Po zrušení hledání se fokus vrátí do pole Hledat.
+    await tester.tap(find.text('Zrušit'));
+    await tester.pump();
+    await tester.pump();
+
+    final searchField = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'Hledat'),
+    );
+    expect(searchField.focusNode?.hasFocus, isTrue);
   });
 }

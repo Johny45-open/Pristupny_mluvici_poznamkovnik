@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import 'accessibility_bridge.dart';
 import 'app_settings.dart';
 import 'tts_service.dart';
 
@@ -13,13 +14,12 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final AccessibilityBridge _accessibility = AccessibilityBridge();
+  /// Stav běžící čtečky podle stejné detekce, jakou používá
+  /// [TtsService] pro rozhodování o cestě hlášky.
+  /// null = ještě se zjišťuje.
+  bool? get _screenReaderActive => TtsService.instance.screenReaderActive;
 
-  /// Stav běžícího screen readeru; null = zatím se zjistuje.
-  bool? _screenReaderActive;
-
-  bool get _useScreenReader =>
-      AppSettings.instance.useScreenReaderAnnouncements;
+  ScreenReaderMode get _mode => AppSettings.instance.screenReaderMode;
 
   @override
   void initState() {
@@ -28,52 +28,83 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _refreshScreenReaderStatus() async {
-    final active = await _accessibility.screenReaderActive();
-    if (mounted) {
-      setState(() => _screenReaderActive = active);
-    }
+    await TtsService.instance.ensureInitialized();
+    await TtsService.instance.refreshScreenReaderState();
+    if (mounted) setState(() {});
   }
 
-  void _onScreenReaderAnnouncementsChanged(bool value) {
-    AppSettings.instance.setUseScreenReaderAnnouncements(value);
+  Future<void> _setMode(ScreenReaderMode mode) async {
+    AppSettings.instance.setScreenReaderMode(mode);
+    // Stejně jako kalkulačka: po změně režimu znovu zjistit stav čtečky.
+    unawaited(TtsService.instance.refreshScreenReaderState());
     setState(() {});
-    TtsService.instance.speak(
-      value
-          ? 'Odesílání hlášek přes čtečku obrazovky zapnuto.'
-          : 'Odesílání hlášek přes čtečku obrazovky vypnuto.',
-    );
+    await TtsService.instance.speak('Režim čtečky: ${_modeName(mode)}');
+  }
+
+  String _modeName(ScreenReaderMode mode) => switch (mode) {
+        ScreenReaderMode.auto => 'automaticky',
+        ScreenReaderMode.on => 'zapnuto',
+        ScreenReaderMode.off => 'vypnuto',
+      };
+
+  String get _statusText {
+    final active = _screenReaderActive;
+    if (active == null) return 'Čtečka obrazovky: zjišťuji se…';
+    return active
+        ? 'Čtečka obrazovky: aktivní'
+        : 'Čtečka obrazovky: neaktivní';
   }
 
   @override
   Widget build(BuildContext context) {
-    final screenReaderActive = _screenReaderActive ?? false;
     return Scaffold(
       appBar: AppBar(title: const Text('Nastavení')),
       body: ListView(
         children: [
-          SwitchListTile(
-            secondary: const Icon(Icons.accessibility),
-            title: const Text('Hlášení přes čtečku obrazovky'),
-            subtitle: Column(
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Pokud běží čtečka obrazovky (např. TalkBack), '
-                  'hlasové hlášky aplikace se předají na ni místo '
-                  'vestavěného hlasu. Bez běžící čtečky hlášky čte '
-                  'vestavěný hlas.',
+                Semantics(
+                  header: true,
+                  child: const Text('Režim čtečky obrazovky'),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
+                SegmentedButton<ScreenReaderMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: ScreenReaderMode.auto,
+                      label: Text('Automaticky'),
+                    ),
+                    ButtonSegment(
+                      value: ScreenReaderMode.on,
+                      label: Text('Zapnuto'),
+                    ),
+                    ButtonSegment(
+                      value: ScreenReaderMode.off,
+                      label: Text('Vypnuto'),
+                    ),
+                  ],
+                  selected: {_mode},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (selected) =>
+                      unawaited(_setMode(selected.first)),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Automaticky: když běží čtečka obrazovky (např. TalkBack), '
+                  'hlášky aplikace jí; když neběží, čte je vestavěný hlas. '
+                  'Zapnuto: hlášky se vždy předají čtečce. '
+                  'Vypnuto: hlášky vždy čte vestavěný hlas.',
+                ),
+                const SizedBox(height: 8),
                 Text(
-                  screenReaderActive
-                      ? 'Čtečka obrazovky: aktivní'
-                      : 'Čtečka obrazovky: neaktivní',
+                  _statusText,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
-            value: _useScreenReader,
-            onChanged: _onScreenReaderAnnouncementsChanged,
           ),
         ],
       ),

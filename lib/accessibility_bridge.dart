@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 ///
 /// Na Androidu slouží k:
 ///   • detekci běžící čtečky (TalkBack),
+///   • živému proudu událostí o zapnutí/vypnutí čtečky,
 ///   • předání hlášky do MainActivity.kt.
 ///
 /// Na Windows slouží k:
@@ -13,6 +14,10 @@ import 'package:flutter/services.dart';
 class AccessibilityBridge {
   static const MethodChannel _channel =
       MethodChannel('com.example.mluvici_pristupny_poznamkovnik/accessibility');
+
+  static const EventChannel _eventsChannel = EventChannel(
+    'com.example.mluvici_pristupny_poznamkovnik/accessibility_events',
+  );
 
   bool get _isSupported =>
       defaultTargetPlatform == TargetPlatform.android ||
@@ -43,5 +48,15 @@ class AccessibilityBridge {
     } on PlatformException {
       return false;
     }
+  }
+
+  /// Živý proud stavu čtečky obrazovky (true = zapnuta) z nativní vrstvy.
+  ///
+  /// Na Androidu přicházejí události ve chvíli, kdy někdo čtečku
+  /// zapne nebo vypne. Na Windows a ostatních platformách vrací
+  /// null – tam se stav zjišťuje jednorázově přes [screenReaderActive].
+  Stream<bool>? watchScreenReaderState() {
+    if (defaultTargetPlatform != TargetPlatform.android) return null;
+    return _eventsChannel.receiveBroadcastStream().cast<bool>();
   }
 }

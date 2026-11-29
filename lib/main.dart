@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'announcer.dart';
@@ -9,6 +11,9 @@ import 'tts_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppSettings.instance.load();
+  // Detekce čtečky obrazovky ať běží od startu, aby první hlášky
+  // nečekaly na zjištění stavu.
+  unawaited(TtsService.instance.ensureInitialized());
   runApp(const MyApp());
 }
 
@@ -61,6 +66,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      // Po návratu do aplikace mohla být čtečka zapnutá/vypnutá.
+      unawaited(TtsService.instance.refreshScreenReaderState());
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Mluvící poznámkovník',
@@ -94,10 +108,23 @@ class _NoteListScreenState extends State<NoteListScreen> {
   final List<Note> _notes = [];
   final TextEditingController _textController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFieldFocusNode = FocusNode();
+  final FocusNode _firstResultFocusNode = FocusNode();
+  final FocusNode _cancelSearchFocusNode = FocusNode();
 
   /// Poslední potvrzený dotaz. Prázdný znamená, že se nehledá
   /// a zobrazuje se celý seznam.
   String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    _searchController.dispose();
+    _searchFieldFocusNode.dispose();
+    _firstResultFocusNode.dispose();
+    _cancelSearchFocusNode.dispose();
+    super.dispose();
+  }
 
   bool get _searching => _searchQuery.isNotEmpty;
 
@@ -111,7 +138,11 @@ class _NoteListScreenState extends State<NoteListScreen> {
   }
 
   void _addNote() {
-    if (_textController.text.isEmpty) return;
+    if (_textController.text.isEmpty) {
+      // Odezva pro uživatele čtečky – stisk tlačítka nesmí zůstat němý.
+      TtsService.instance.speak('Nejdřív zadejte text poznámky.');
+      return;
+    }
 
     setState(() {
       _notes.add(Note(
@@ -143,6 +174,16 @@ class _NoteListScreenState extends State<NoteListScreen> {
       _searchQuery = query;
     });
     _announceSearchResults(query);
+    // Pole pro hledání se po přepnutí do režimu výsledků odmontuje,
+    // proto fokus klávesnice předáme na první výsledek (nebo tlačítko Zrušit).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_matchingNotes.isNotEmpty) {
+        _firstResultFocusNode.requestFocus();
+      } else {
+        _cancelSearchFocusNode.requestFocus();
+      }
+    });
   }
 
   /// Ukončí hledání a vrátí zpět celý seznam poznámek.
@@ -152,6 +193,10 @@ class _NoteListScreenState extends State<NoteListScreen> {
       _searchController.clear();
     });
     TtsService.instance.speak('Vyhledávání zrušeno, zobrazuji všechny poznámky.');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _searchFieldFocusNode.requestFocus();
+    });
   }
 
   /// Nahlas ohlásí souhrn výsledků, podobně jako Microsoft Word.
@@ -279,6 +324,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
                     ),
                   ),
                   TextButton(
+                    focusNode: _cancelSearchFocusNode,
                     onPressed: _clearSearch,
                     child: const Text('Zrušit'),
                   ),
@@ -292,6 +338,7 @@ class _NoteListScreenState extends State<NoteListScreen> {
                 children: [
                   Expanded(
                     child: TextField(
+                      focusNode: _searchFieldFocusNode,
                       controller: _searchController,
                       onSubmitted: (_) => _runSearch(),
                       decoration: const InputDecoration(
@@ -336,24 +383,76 @@ class _NoteListScreenState extends State<NoteListScreen> {
                               '$statusLabel'
                           : 'Poznámka: ${note.content}, vytvořeno $createdTime. '
                               '$statusLabel';
-
-                      return Semantics(
-                        label: label,
-                        button: true,
-                        onTap: () => _toggleNoteCompletion(note),
-                        child: CheckboxListTile(
-                          title: _searching
-                              ? Text.rich(_buildHighlightedSpan(context, note.content))
-                              : Text(note.content),
-                          subtitle: Text(DateFormat('HH:mm, dd.MM.yyyy').format(note.createdAt)),
-                          value: note.isCompleted,
-                          onChanged: (value) => _toggleNoteCompletion(note),
-                          secondary: IconButton(
+                      // Fokusovatelný prvek (InkWell) musí obalovat Semantics (ne naopak),
+                      // aby se label i stav fokusu sloučily do jednoho uzlu pro čtečku.
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              focusNode: _searching && index == 0
+                                  ? _firstResultFocusNode
+                                  : null,
+                              onTap: () => _toggleNoteCompletion(note),
+                              child: Semantics(
+                                label: label,
+                                checked: note.isCompleted,
+                                child: ExcludeSemantics(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16.0,
+                                      vertical: 8.0,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ExcludeFocus(
+                                          child: IgnorePointer(
+                                            child: Checkbox(
+                                              value: note.isCompleted,
+                                              onChanged: (_) {},
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              _searching
+                                                  ? Text.rich(
+                                                      _buildHighlightedSpan(
+                                                        context,
+                                                        note.content,
+                                                      ),
+                                                    )
+                                                  : Text(note.content),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                DateFormat('HH:mm, dd.MM.yyyy')
+                                                    .format(note.createdAt),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          IconButton(
                             icon: const Icon(Icons.volume_up),
                             tooltip: 'Předčíst poznámku',
-                            onPressed: () => TtsService.instance.speak('${note.content}, vytvořeno $createdTime, stav: ${note.isCompleted ? 'splněno' : 'nesplněno'}'),
+                            onPressed: () => TtsService.instance.speak(
+                              '${note.content}, vytvořeno $createdTime, stav: ${note.isCompleted ? 'splněno' : 'nesplněno'}',
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                        ],
                       );
                     },
                   ),
