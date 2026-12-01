@@ -289,22 +289,25 @@ class _NoteListScreenState extends State<NoteListScreen> {
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
           IconButton(
-            onPressed: () {
-              Navigator.of(context).push(
+            onPressed: () async {
+              List<Note>? pendingNotes;
+              await Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => ImportExportScreen(
                     notes: _notes,
                     onNotesChanged: (updatedNotes) {
-                      setState(() {
-                        _notes
-                          ..clear()
-                          ..addAll(updatedNotes);
-                      });
-                      _persistNotes();
+                      pendingNotes = updatedNotes;
                     },
                   ),
                 ),
               );
+              if (!mounted || pendingNotes == null) return;
+              setState(() {
+                _notes
+                  ..clear()
+                  ..addAll(pendingNotes!);
+              });
+              _persistNotes();
             },
             icon: const Icon(Icons.import_export),
             tooltip: 'Import a export poznámek',

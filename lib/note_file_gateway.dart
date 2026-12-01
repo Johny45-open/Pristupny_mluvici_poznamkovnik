@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 
+import 'accessibility_bridge.dart';
 import 'note_serialization.dart';
 
 /// Výsledek uložení souboru.
@@ -60,6 +61,7 @@ class SystemNoteFileGateway implements NoteFileGateway {
       bytes: bytes,
       mimeType: mimeType,
     );
+    await AccessibilityBridge().restoreFocus();
 
     if (uri == null) {
       return const FileSaveOutcome.cancelled();
@@ -77,6 +79,7 @@ class SystemNoteFileGateway implements NoteFileGateway {
       type: FileType.custom,
       allowedExtensions: ['json', 'txt'],
     );
+    await AccessibilityBridge().restoreFocus();
 
     if (files.isEmpty) {
       return null;

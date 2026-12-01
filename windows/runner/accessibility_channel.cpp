@@ -14,6 +14,7 @@ namespace {
 
 constexpr char kScreenReaderActiveMethod[] = "screenReaderActive";
 constexpr char kAnnounceMethod[] = "announce";
+constexpr char kRestoreFocusMethod[] = "restoreFocus";
 constexpr char kTextArgument[] = "text";
 
 // Převod UTF-8 na UTF-16 (Windows API pracuje s wide řetězci).
@@ -155,6 +156,14 @@ AccessibilityChannel::AccessibilityChannel(flutter::BinaryMessenger* messenger,
           result->Success(flutter::EncodableValue(Announce(text)));
           return;
         }
+        if (call.method_name() == kRestoreFocusMethod) {
+          if (window_ != nullptr && ::IsWindow(window_)) {
+            ::SetForegroundWindow(window_);
+            ::SetFocus(window_);
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
         result->NotImplemented();
       });
 }
@@ -175,6 +184,9 @@ bool AccessibilityChannel::ScreenReaderActive() {
 }
 
 bool AccessibilityChannel::Announce(const std::string& text) {
+  if (window_ == nullptr || !::IsWindow(window_)) {
+    return false;
+  }
   const std::wstring wide = Widen(text);
   if (wide.empty()) {
     return false;
@@ -186,8 +198,9 @@ bool AccessibilityChannel::Announce(const std::string& text) {
   BSTR activity_id = ::SysAllocString(L"mluvici_pristupny_poznamkovnik.hlaseni");
 
   const HRESULT hr = ::UiaRaiseNotificationEvent(
-      provider, NotificationKind_Other, NotificationProcessing_All,
-      display_string, activity_id);
+      provider, NotificationKind_Other,
+      NotificationProcessing_CurrentThenMostRecent, display_string,
+      activity_id);
 
   ::SysFreeString(activity_id);
   ::SysFreeString(display_string);

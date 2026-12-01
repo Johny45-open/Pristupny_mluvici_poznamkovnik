@@ -91,8 +91,6 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
 
     setState(() => _busy = true);
     try {
-      await TtsService.instance.speak('Otevírám dialog pro uložení souboru.');
-
       final timestamp = DateFormat('yyyy-MM-dd_HH-mm').format(DateTime.now());
       final extension =
           _selectedFormat == NoteExportFormat.json ? 'json' : 'txt';
@@ -109,6 +107,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
       );
 
       if (!mounted) return;
+      FocusScope.of(context).requestFocus();
       if (outcome.cancelled) {
         await _setStatus('Export byl zrušen.', kind: _StatusKind.info);
         return;
@@ -136,12 +135,9 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await TtsService.instance.speak(
-        'Otevírám výběr souboru. Vyberte soubor JSON nebo TXT.',
-      );
-
       final picked = await widget.fileGateway.pickAndReadTextFile();
       if (!mounted) return;
+      FocusScope.of(context).requestFocus();
       if (picked == null) {
         await _setStatus('Import byl zrušen.', kind: _StatusKind.info);
         return;
@@ -275,9 +271,8 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
           SizedBox(
             height: 4,
             child: _busy
-                ? Semantics(
-                    label: 'Probíhá práce se souborem',
-                    child: const LinearProgressIndicator(),
+                ? const ExcludeSemantics(
+                    child: LinearProgressIndicator(),
                   )
                 : null,
           ),

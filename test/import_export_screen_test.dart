@@ -376,4 +376,85 @@ void main() {
 
     expect(changed!.map((n) => n.content), ['První', 'Druhá']);
   });
+
+  testWidgets(
+      'návrat ze simulovaného importu a exportu zachová sémantiku hlavní obrazovky',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()
+      ..nextPick = FileReadOutcome(
+        fileName: 'import.json',
+        content: NoteSerializer.encodeJson([
+          Note(
+            id: 'imp1',
+            content: 'Importovaná poznámka',
+            createdAt: DateTime.utc(2024, 1, 3),
+          ),
+        ]),
+      );
+
+    List<Note> homeNotes = [note];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setHomeState) => Scaffold(
+            appBar: AppBar(title: const Text('Hlavní seznam')),
+            body: Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () async {
+                    List<Note>? pending;
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ImportExportScreen(
+                          notes: homeNotes,
+                          onNotesChanged: (updated) => pending = updated,
+                          fileGateway: gateway,
+                        ),
+                      ),
+                    );
+                    if (pending != null) {
+                      setHomeState(() => homeNotes = pending!);
+                    }
+                  },
+                  child: const Text('Otevřít import a export'),
+                ),
+                for (final n in homeNotes) Text(n.content),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Otevřít import a export'));
+    await tester.pumpAndSettle();
+
+    // Simulovaný export
+    await tester.tap(find.text('Exportovat poznámky'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Exportováno 1 poznámku'), findsOneWidget);
+
+    // Simulovaný import
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Přidat ke stávajícím'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Návrat zpět na hlavní obrazovku
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hlavní seznam'), findsOneWidget);
+    expect(find.text('Koupit chleba'), findsOneWidget);
+    expect(find.text('Importovaná poznámka'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('Otevřít import a export')).label,
+      contains('Otevřít import a export'),
+    );
+  });
 }

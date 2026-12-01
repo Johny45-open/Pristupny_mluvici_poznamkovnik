@@ -50,6 +50,18 @@ class AccessibilityBridge {
     }
   }
 
+  /// Obnoví nativní fokus okna aplikace na Windows po návratu ze systémového dialogu.
+  Future<void> restoreFocus() async {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    try {
+      await _channel.invokeMethod<bool>('restoreFocus');
+    } on MissingPluginException {
+      // Ignorujeme v testech nebo na nepodporovaných platformách.
+    } on PlatformException {
+      // Ignorujeme chybu platformy.
+    }
+  }
+
   /// Živý proud stavu čtečky obrazovky (true = zapnuta) z nativní vrstvy.
   ///
   /// Na Androidu přicházejí události ve chvíli, kdy někdo čtečku
