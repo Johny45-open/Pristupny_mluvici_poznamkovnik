@@ -49,18 +49,18 @@ class MainActivity : FlutterActivity() {
                 accessibilityEventSink = events
 
                 val listener =
-                    AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+                    AccessibilityManager.TouchExplorationStateChangeListener { _ ->
                         mainHandler.post {
                             if (generation == accessibilityListenerGeneration &&
                                 accessibilityEventSink === events
                             ) {
-                                events.success(enabled)
+                                events.success(screenReaderActive())
                             }
                         }
                     }
                 touchExplorationListener = listener
                 manager.addTouchExplorationStateChangeListener(listener)
-                events.success(manager.isTouchExplorationEnabled)
+                events.success(screenReaderActive())
             }
 
             override fun onCancel(arguments: Any?) {

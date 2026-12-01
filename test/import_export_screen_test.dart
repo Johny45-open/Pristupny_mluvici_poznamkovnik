@@ -217,4 +217,163 @@ void main() {
     ]);
     expect(find.textContaining('Importováno 1 poznámku'), findsOneWidget);
   });
+
+  testWidgets('při konfliktu lze nahradit všechny stávající poznámky',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()
+      ..nextPick = FileReadOutcome(
+        fileName: 'zaloha.json',
+        content: NoteSerializer.encodeJson([
+          Note(
+            id: 'n2',
+            content: 'Jen nová poznámka',
+            createdAt: DateTime.utc(2024, 2, 1),
+          ),
+        ]),
+      );
+    List<Note>? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: [note],
+          onNotesChanged: (notes) => changed = notes,
+          fileGateway: gateway,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Nahradit vše'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(changed, isNotNull);
+    expect(changed!.map((n) => n.content), ['Jen nová poznámka']);
+    expect(
+      find.textContaining('Původní seznam byl nahrazen'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('zrušení výběru souboru nezmění poznámky a ohlásí zrušení',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()..nextPick = null;
+    List<Note>? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: [note],
+          onNotesChanged: (notes) => changed = notes,
+          fileGateway: gateway,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(changed, isNull);
+    expect(find.text('Stav operace: Import byl zrušen.'), findsNothing);
+    expect(find.text('Import byl zrušen.'), findsOneWidget);
+  });
+
+  testWidgets('zrušení konfliktního dialogu nezmění poznámky',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()
+      ..nextPick = FileReadOutcome(
+        fileName: 'zaloha.json',
+        content: NoteSerializer.encodeJson([
+          Note(
+            id: 'n2',
+            content: 'Nová z importu',
+            createdAt: DateTime.utc(2024, 2, 1),
+          ),
+        ]),
+      );
+    List<Note>? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: [note],
+          onNotesChanged: (notes) => changed = notes,
+          fileGateway: gateway,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('V seznamu už máte poznámky'), findsOneWidget);
+    await tester.tap(find.text('Zrušit'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(changed, isNull);
+    expect(find.text('Import byl zrušen.'), findsOneWidget);
+  });
+
+  testWidgets('opakované importování více souborů za sebou funguje správně',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()
+      ..nextPick = FileReadOutcome(
+        fileName: 'prvni.json',
+        content: NoteSerializer.encodeJson([
+          Note(
+            id: 'n1',
+            content: 'První',
+            createdAt: DateTime.utc(2024, 1, 1),
+          ),
+        ]),
+      );
+    List<Note>? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: const [],
+          onNotesChanged: (notes) => changed = notes,
+          fileGateway: gateway,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(changed!.map((n) => n.content), ['První']);
+
+    gateway.nextPick = FileReadOutcome(
+      fileName: 'druhy.json',
+      content: NoteSerializer.encodeJson([
+        Note(
+          id: 'n2',
+          content: 'Druhá',
+          createdAt: DateTime.utc(2024, 1, 2),
+        ),
+      ]),
+    );
+
+    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Přidat ke stávajícím'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(changed!.map((n) => n.content), ['První', 'Druhá']);
+  });
 }

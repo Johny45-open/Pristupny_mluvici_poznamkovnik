@@ -219,13 +219,6 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
   }
 
   Future<ImportConflictStrategy?> _askConflictStrategy(int incomingCount) {
-    unawaited(
-      TtsService.instance.speak(
-        'V souboru bylo nalezeno $incomingCount ${_notesNoun(incomingCount)}. '
-        'Chcete je přidat ke stávajícím, nebo nahradit současný seznam?',
-      ),
-    );
-
     return showDialog<ImportConflictStrategy>(
       context: context,
       barrierDismissible: true,
@@ -257,7 +250,6 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
               ),
             ),
             FilledButton(
-              autofocus: true,
               onPressed: () => Navigator.of(dialogContext)
                   .pop(ImportConflictStrategy.appendSkipDuplicates),
               child: const Text('Přidat ke stávajícím'),
@@ -280,13 +272,16 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (_busy) ...[
-            Semantics(
-              label: 'Probíhá práce se souborem',
-              child: const LinearProgressIndicator(),
-            ),
-            const SizedBox(height: 16),
-          ],
+          SizedBox(
+            height: 4,
+            child: _busy
+                ? Semantics(
+                    label: 'Probíhá práce se souborem',
+                    child: const LinearProgressIndicator(),
+                  )
+                : null,
+          ),
+          const SizedBox(height: 16),
           Text(
             'Aktuálně v poznámkovníku: $count ${_notesNoun(count)}.',
             style: theme.textTheme.titleMedium,
@@ -329,7 +324,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
-            onPressed: _busy ? null : () => unawaited(_exportNotes()),
+            onPressed: () => unawaited(_exportNotes()),
             icon: const Icon(Icons.upload_file),
             label: const Text('Exportovat poznámky'),
           ),
@@ -351,7 +346,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
-            onPressed: _busy ? null : () => unawaited(_importNotes()),
+            onPressed: () => unawaited(_importNotes()),
             icon: const Icon(Icons.download),
             label: const Text('Importovat poznámky ze souboru'),
           ),
