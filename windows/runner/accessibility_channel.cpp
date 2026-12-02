@@ -126,8 +126,8 @@ class WindowNotificationProvider : public IRawElementProviderSimple {
 }  // namespace
 
 AccessibilityChannel::AccessibilityChannel(flutter::BinaryMessenger* messenger,
-                                           HWND window)
-    : window_(window) {
+                                           HWND window, HWND view_window)
+    : window_(window), view_window_(view_window) {
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "com.example.mluvici_pristupny_poznamkovnik/accessibility",
       &flutter::StandardMethodCodec::GetInstance());
@@ -157,11 +157,7 @@ AccessibilityChannel::AccessibilityChannel(flutter::BinaryMessenger* messenger,
           return;
         }
         if (call.method_name() == kRestoreFocusMethod) {
-          if (window_ != nullptr && ::IsWindow(window_)) {
-            ::SetForegroundWindow(window_);
-            ::SetFocus(window_);
-          }
-          result->Success(flutter::EncodableValue(true));
+          result->Success(flutter::EncodableValue(RestoreFocus()));
           return;
         }
         result->NotImplemented();
@@ -207,4 +203,37 @@ bool AccessibilityChannel::Announce(const std::string& text) {
   provider->Release();
 
   return SUCCEEDED(hr);
+}
+
+bool AccessibilityChannel::RestoreFocus() {
+  if (window_ == nullptr || !::IsWindow(window_)) {
+    return false;
+  }
+
+  // 1) Hlavní okno musí být znovu aktivní (foreground). Když už je,
+  //    je volání beztak jen no-op a žádné další WM_ACTIVATE nepřijde.
+  if (::GetForegroundWindow() != window_) {
+    if (!::SetForegroundWindow(window_)) {
+      // SetForegroundWindow může selhat (jiný proces drží přednost).
+      // Jde o záložní pokus o posun okna dopředu; fokus tím
+      // negarantujeme, ověří se dole.
+      ::BringWindowToTop(window_);
+    }
+  }
+
+  // 2) Klávesnicový fokus patří oknu Flutter pohledu, ne hlavnímu
+  //    oknu – jen pohled zpracovává zprávy klávesnice. Když už je
+  //    fokus správně (běžně ho nastaví WM_ACTIVATE), nic
+  //    nepřepisujeme.
+  const HWND target = (view_window_ != nullptr && ::IsWindow(view_window_))
+                          ? view_window_
+                          : window_;
+  if (::GetFocus() != target) {
+    ::SetFocus(target);
+  }
+
+  // 3) Vrátit skutečný stav, ne jen úspěch volání. Neúspěch sem
+  //    může přijít legitimně (okno mezitím přešlo jinam) – hlásí
+  //    se do logu na Dart straně.
+  return ::GetForegroundWindow() == window_ && ::GetFocus() == target;
 }

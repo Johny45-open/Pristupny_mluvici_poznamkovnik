@@ -208,7 +208,15 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      // Při deaktivaci (otevírá se systémový dialog, okno ztrácí
+      // aktivaci) nesmíme sahat na fokus – SetFocus(dítě) by okno
+      // znovu aktivoval a ukradlo aktivaci tomu, kdo se zrovna
+      // aktivuje. Stejné pravidlo má i referenční implementace
+      // engine (HostWindow::HandleWindowActivation).
+      // Při aktivaci naopak klávesnicový fokus patří oknu Flutter
+      // pohledu, které jediné zpracovává zprávy klávesnice.
+      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr &&
+          ::IsWindowEnabled(hwnd)) {
         SetFocus(child_content_);
       }
       return 0;
@@ -257,6 +265,10 @@ RECT Win32Window::GetClientArea() {
 
 HWND Win32Window::GetHandle() {
   return window_handle_;
+}
+
+HWND Win32Window::GetChildHandle() {
+  return child_content_;
 }
 
 void Win32Window::SetQuitOnClose(bool quit_on_close) {

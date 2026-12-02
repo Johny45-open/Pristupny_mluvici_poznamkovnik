@@ -14,6 +14,8 @@
 //
 //   screenReaderActive  – vrátí, jestli pravděpodobně běží NVDA/JAWS/Narrator
 //   announce            – předá hlášku přes UIA notifikační událost
+//   restoreFocus        – po návratu ze systémového dialogu obnoví
+//                         aktivaci okna a klávesnicový fokus Flutter pohledu
 //
 // Flutter sám živé oblasti (Semantics(liveRegion: true)) na Windows
 // k UIA nepropojuje – viz shell/platform/common/accessibility_bridge.cc,
@@ -21,7 +23,11 @@
 // posílá tímto vlastním mostem.
 class AccessibilityChannel {
  public:
-  AccessibilityChannel(flutter::BinaryMessenger* messenger, HWND window);
+  // [window] je hlavní okno runneru, [view_window] je okno Flutter
+  // pohledu (dítě). Fokus se musí obnovovat na [view_window] – jen
+  // toto okno zpracovává zprávy klávesnice.
+  AccessibilityChannel(flutter::BinaryMessenger* messenger, HWND window,
+                       HWND view_window);
   ~AccessibilityChannel();
 
   AccessibilityChannel(const AccessibilityChannel&) = delete;
@@ -35,7 +41,14 @@ class AccessibilityChannel {
   // nepodařilo doručit (čtečka nereaguje, chyba UIA).
   bool Announce(const std::string& text);
 
+  // Obnoví aktivaci hlavního okna a klávesnicový fokus Flutter pohledu.
+  // Vrací true jen tehdy, když po provedení platí: hlavní okno je
+  // foreground a fokus leží na okně pohledu (ne jen – že volání
+  // SetFocus/SetForegroundWindow proběhlo).
+  bool RestoreFocus();
+
   HWND window_;
+  HWND view_window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 

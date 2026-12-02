@@ -54,7 +54,12 @@ class AccessibilityBridge {
   Future<void> restoreFocus() async {
     if (defaultTargetPlatform != TargetPlatform.windows) return;
     try {
-      await _channel.invokeMethod<bool>('restoreFocus');
+      final restored = await _channel.invokeMethod<bool>('restoreFocus');
+      if (restored == false) {
+        // Nativní strana hlásí, že po provedení neplatí: hlavní okno
+        // je foreground a fokus leží na okně Flutter pohledu.
+        debugPrint('Obnovení klávesnicového fokusu se nezdařilo.');
+      }
     } on MissingPluginException {
       // Ignorujeme v testech nebo na nepodporovaných platformách.
     } on PlatformException {

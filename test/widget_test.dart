@@ -329,7 +329,7 @@ void main() {
   });
 
   testWidgets(
-      'Na Windows selže UIA oznámení: hláška jde živou oblastí čtečky',
+      'Na Windows selže UIA oznámení: zkusí se znovu, živá oblast se nepoužije',
       (WidgetTester tester) async {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -345,11 +345,18 @@ void main() {
     await tester.pumpWidget(const MyApp());
     await addNote(tester, 'Selhalo UIA');
 
-    // Nativní kanál selhal, hláška zůstala u čtečky (živá oblast).
+    // Nativní kanál se zkusí dvakrát (jedno opakování při selhání).
     expect(announced, contains('Poznámka přidána: Selhalo UIA'));
     expect(
+      announced.where((text) => text == 'Poznámka přidána: Selhalo UIA'),
+      hasLength(2),
+    );
+    // Na Windows živá oblast NVDA stejně nečte (engine nepředává
+    // live region do UIA), takže se na ni hláška nepřepíná –
+    // jediný kanál zůstává nativní UIA notifikační událost.
+    expect(
       Announcer.instance.text,
-      contains('Poznámka přidána: Selhalo UIA'),
+      isNot(contains('Poznámka přidána: Selhalo UIA')),
     );
     expect(spoken, isEmpty);
   });

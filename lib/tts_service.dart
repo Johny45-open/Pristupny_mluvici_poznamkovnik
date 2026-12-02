@@ -132,10 +132,21 @@ class TtsService {
   /// Doručí hlášku čtečce obrazovky – vždy jen tímto jedním kanálem.
   Future<void> _announceToScreenReader(String text) async {
     if (defaultTargetPlatform == TargetPlatform.windows) {
-      // Windows: nativní UIA notifikační událost.
-      final delivered = await _accessibility.announce(text);
+      // Windows: jediný kanál je nativní UIA notifikační událost.
+      var delivered = await _accessibility.announce(text);
+      if (!delivered) {
+        // První volání selhalo – zkusit ještě jednou. Těsně po
+        // návratu ze systémového dialogu může být okno ještě
+        // neaktivní a doručení se může zpozdit.
+        delivered = await _accessibility.announce(text);
+      }
       if (delivered) return;
-      // Selhalo – zůstáváme u čtečky: živá oblast ji přečte sama.
+      // Selhalo i opakování. Na Windows živá oblast (Announcer) NVDA
+      // stejně nečte – engine nikdy nepředává příznak live region do
+      // UIA (viz shell/platform/common/accessibility_bridge.cc) –
+      // proto hlášku nepřepínáme na druhý kanál a jen ji zapíšeme.
+      debugPrint('Oznámení se nepodařilo doručit přes UIA: $text');
+      return;
     }
     // Android a ostatní: skrytá živá oblast Semantics(liveRegion: true).
     Announcer.instance.announce(text);

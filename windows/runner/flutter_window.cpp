@@ -28,9 +28,12 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   // Přístupnostní most: detekce běžící čtečky obrazovky a předávání
-  // hlášek do ní přes UIA notifikační událost.
+  // hlášek do ní přes UIA notifikační událost. Kanál potřebuje oba
+  // handly: hlavní okno (aktivace po systémovém dialogu) i okno
+  // Flutter pohledu (cíl klávesnicového fokusu).
   accessibility_channel_ = std::make_unique<AccessibilityChannel>(
-      flutter_controller_->engine()->messenger(), GetHandle());
+      flutter_controller_->engine()->messenger(), GetHandle(),
+      flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
