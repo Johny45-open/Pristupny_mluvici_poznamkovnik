@@ -11,20 +11,30 @@ class FakeNoteFileGateway implements NoteFileGateway {
   String? savedContent;
   String? savedName;
   NoteExportFormat? savedFormat;
-  bool cancelSave = false;
+  FileExportOutcome? saveOutcome;
+  FileExportOutcome? shareOutcome;
   FileReadOutcome? nextPick;
 
   @override
-  Future<FileSaveOutcome> saveTextFile({
+  Future<FileExportOutcome> saveTextFile({
     required String suggestedFileName,
     required String content,
     required NoteExportFormat format,
   }) async {
-    if (cancelSave) return const FileSaveOutcome.cancelled();
+    if (saveOutcome != null) return saveOutcome!;
     savedContent = content;
     savedName = suggestedFileName;
     savedFormat = format;
-    return FileSaveOutcome.saved(suggestedFileName);
+    return FileExportOutcome.saved(suggestedFileName);
+  }
+
+  @override
+  Future<FileExportOutcome> shareTextFile({
+    required String suggestedFileName,
+    required String content,
+    required NoteExportFormat format,
+  }) async {
+    return shareOutcome ?? FileExportOutcome.shared(suggestedFileName);
   }
 
   @override
@@ -48,10 +58,23 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<void> mockChannels(WidgetTester tester) async {
+  Future<void> mockChannels(
+    WidgetTester tester, {
+    List<String>? spokenMessages,
+  }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ttsChannel,
-      (MethodCall call) async => 1,
+      (MethodCall call) async {
+        if (call.method == 'speak' && spokenMessages != null) {
+          final arguments = call.arguments;
+          if (arguments is String) {
+            spokenMessages.add(arguments);
+          } else if (arguments is Map && arguments['text'] is String) {
+            spokenMessages.add(arguments['text'] as String);
+          }
+        }
+        return 1;
+      },
     );
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       a11yChannel,
@@ -60,6 +83,17 @@ void main() {
         return null;
       },
     );
+  }
+
+  Future<void> tapImportButton(WidgetTester tester) async {
+    final importButton = find.text('Importovat poznámky ze souboru');
+    await tester.scrollUntilVisible(
+      importButton,
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(importButton);
   }
 
   testWidgets('obrazovka ohlásí počet poznámek a sémantické nadpisy',
@@ -80,11 +114,12 @@ void main() {
     expect(find.text('Aktuálně v poznámkovníku: 1 poznámku.'), findsOneWidget);
     expect(find.text('Export poznámek'), findsOneWidget);
     expect(find.text('Import poznámek'), findsOneWidget);
-    expect(find.text('Exportovat poznámky'), findsOneWidget);
+    expect(find.text('Uložit do souboru'), findsOneWidget);
+    expect(find.text('Sdílet export'), findsOneWidget);
     expect(find.text('Importovat poznámky ze souboru'), findsOneWidget);
   });
 
-  testWidgets('export do JSON uloží serializovaný obsah',
+  testWidgets('export do JSON uloží serializovaný obsah do souboru',
       (WidgetTester tester) async {
     await mockChannels(tester);
     final gateway = FakeNoteFileGateway();
@@ -99,16 +134,81 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Exportovat poznámky'));
+    await tester.tap(find.text('Uložit do souboru'));
     await tester.pumpAndSettle();
 
     expect(gateway.savedFormat, NoteExportFormat.json);
     expect(gateway.savedContent, contains('Koupit chleba'));
     expect(find.textContaining('Exportováno 1 poznámku'), findsOneWidget);
+    final saveButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Uložit do souboru'),
+    );
+    expect(saveButton.focusNode?.hasFocus, isTrue);
     expect(
-      tester.getSemantics(find.textContaining('Exportováno 1 poznámku')).label,
+      tester
+          .getSemantics(
+            find.textContaining('Exportováno 1 poznámku'),
+          )
+          .label,
       contains('Stav operace:'),
     );
+  });
+
+  testWidgets('export nabídne soubor ke sdílení nebo uložení',
+      (WidgetTester tester) async {
+    await mockChannels(tester);
+    final gateway = FakeNoteFileGateway()
+      ..shareOutcome = const FileExportOutcome.shared('poznamky.json');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: [note],
+          onNotesChanged: (_) {},
+          fileGateway: gateway,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Sdílet export'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Soubor poznamky.json s exportem 1 poznámku je připraven '
+        'ke sdílení nebo uložení.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('výběr TXT přečte popis jeho obsahu',
+      (WidgetTester tester) async {
+    final spokenMessages = <String>[];
+    await mockChannels(tester, spokenMessages: spokenMessages);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImportExportScreen(
+          notes: [note],
+          onNotesChanged: (_) {},
+          fileGateway: FakeNoteFileGateway(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    const description =
+        'TXT uloží každou poznámku na jeden řádek jako čitelný text.';
+    final txtSemantics = tester
+        .getSemantics(find.text('TXT (čistý text)'))
+        .getSemanticsData();
+    expect(txtSemantics.tooltip, description);
+
+    await tester.tap(find.text('TXT (čistý text)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(description), findsOneWidget);
+    expect(spokenMessages, contains(description));
   });
 
   testWidgets('prázdný seznam při exportu ohlásí, že není co ukládat',
@@ -126,7 +226,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Exportovat poznámky'));
+    await tester.tap(find.text('Uložit do souboru'));
     await tester.pumpAndSettle();
 
     expect(gateway.savedContent, isNull);
@@ -165,7 +265,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pumpAndSettle();
 
     expect(changed, isNotNull);
@@ -201,7 +301,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -244,7 +344,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -276,7 +376,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -311,7 +411,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -350,7 +450,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(changed!.map((n) => n.content), ['První']);
@@ -366,7 +466,7 @@ void main() {
       ]),
     );
 
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -433,12 +533,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Simulovaný export
-    await tester.tap(find.text('Exportovat poznámky'));
+    await tester.tap(find.text('Uložit do souboru'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Exportováno 1 poznámku'), findsOneWidget);
 
     // Simulovaný import
-    await tester.tap(find.text('Importovat poznámky ze souboru'));
+    await tapImportButton(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Přidat ke stávajícím'));

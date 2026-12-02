@@ -2,21 +2,31 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'accessibility_bridge.dart';
+import 'local_export_storage.dart';
 import 'note_serialization.dart';
 
-/// Výsledek uložení souboru.
-class FileSaveOutcome {
+/// Výsledek exportu souboru.
+class FileExportOutcome {
   final bool cancelled;
+  final bool shared;
   final String? fileName;
 
-  const FileSaveOutcome._({required this.cancelled, this.fileName});
+  const FileExportOutcome._({
+    required this.cancelled,
+    this.shared = false,
+    this.fileName,
+  });
 
-  const FileSaveOutcome.cancelled() : this._(cancelled: true);
+  const FileExportOutcome.cancelled() : this._(cancelled: true);
 
-  const FileSaveOutcome.saved(String fileName)
+  const FileExportOutcome.saved(String fileName)
       : this._(cancelled: false, fileName: fileName);
+
+  const FileExportOutcome.shared(String fileName)
+      : this._(cancelled: false, shared: true, fileName: fileName);
 }
 
 /// Výsledek načtení souboru.
@@ -27,12 +37,18 @@ class FileReadOutcome {
   const FileReadOutcome({required this.fileName, required this.content});
 }
 
-/// Abstrakce nad systémovým dialogem pro ukládání a výběr souborů.
+/// Abstrakce nad systémovým sdílením a výběrem souborů.
 ///
 /// Oddělení umožňuje testovat celý proces importu a exportu bez otevírání
 /// nativních dialogů operačního systému.
 abstract class NoteFileGateway {
-  Future<FileSaveOutcome> saveTextFile({
+  Future<FileExportOutcome> saveTextFile({
+    required String suggestedFileName,
+    required String content,
+    required NoteExportFormat format,
+  });
+
+  Future<FileExportOutcome> shareTextFile({
     required String suggestedFileName,
     required String content,
     required NoteExportFormat format,
@@ -41,16 +57,24 @@ abstract class NoteFileGateway {
   Future<FileReadOutcome?> pickAndReadTextFile();
 }
 
-/// Výchozí implementace využívající systémové dialogy (Android SAF / Windows).
+/// Výchozí implementace exportuje soubor přes systémovou nabídku sdílení.
 class SystemNoteFileGateway implements NoteFileGateway {
   const SystemNoteFileGateway();
 
   @override
-  Future<FileSaveOutcome> saveTextFile({
+  Future<FileExportOutcome> saveTextFile({
     required String suggestedFileName,
     required String content,
     required NoteExportFormat format,
   }) async {
+    if (supportsAutomaticWindowsSave) {
+      final path = await saveTextToWindowsDownloads(
+        fileName: suggestedFileName,
+        content: content,
+      );
+      return FileExportOutcome.saved(path);
+    }
+
     final bytes = Uint8List.fromList(utf8.encode(content));
     final mimeType =
         format == NoteExportFormat.json ? 'application/json' : 'text/plain';
@@ -60,16 +84,38 @@ class SystemNoteFileGateway implements NoteFileGateway {
       fileName: suggestedFileName,
       bytes: bytes,
       mimeType: mimeType,
+      windowsOptions: const WindowsOptions(lockParentWindow: true),
     );
     await AccessibilityBridge().restoreFocus();
 
     if (uri == null) {
-      return const FileSaveOutcome.cancelled();
+      return const FileExportOutcome.cancelled();
     }
 
-    return FileSaveOutcome.saved(
+    return FileExportOutcome.saved(
       _extractDisplayName(uri, suggestedFileName),
     );
+  }
+
+  @override
+  Future<FileExportOutcome> shareTextFile({
+    required String suggestedFileName,
+    required String content,
+    required NoteExportFormat format,
+  }) async {
+    final mimeType =
+        format == NoteExportFormat.json ? 'application/json' : 'text/plain';
+    final result = await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile.fromData(utf8.encode(content), mimeType: mimeType)],
+        fileNameOverrides: [suggestedFileName],
+        subject: 'Export poznámek',
+      ),
+    );
+    if (result.status == ShareResultStatus.dismissed) {
+      return const FileExportOutcome.cancelled();
+    }
+    return FileExportOutcome.shared(suggestedFileName);
   }
 
   @override

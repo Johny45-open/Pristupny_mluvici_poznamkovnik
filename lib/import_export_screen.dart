@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'note.dart';
 import 'note_file_gateway.dart';
 import 'note_serialization.dart';
+import 'local_export_storage.dart';
 import 'tts_service.dart';
 
 enum _StatusKind { info, success, error }
@@ -33,6 +34,12 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
   bool _busy = false;
   String? _statusMessage;
   _StatusKind _statusKind = _StatusKind.info;
+  final FocusNode _saveExportFocusNode = FocusNode(
+    debugLabel: 'Uložit export do souboru',
+  );
+  final FocusNode _importFocusNode = FocusNode(
+    debugLabel: 'Importovat poznámky',
+  );
 
   @override
   void initState() {
@@ -56,6 +63,20 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
   String _notesNounNominative(int n) =>
       n == 1 ? 'poznámka' : (n >= 2 && n <= 4 ? 'poznámky' : 'poznámek');
 
+  String _formatDescription(NoteExportFormat format) => switch (format) {
+    NoteExportFormat.json =>
+      'JSON uloží celý obsah, stav splnění i datum vytvoření.',
+    NoteExportFormat.txt =>
+      'TXT uloží každou poznámku na jeden řádek jako čitelný text.',
+  };
+
+  @override
+  void dispose() {
+    _saveExportFocusNode.dispose();
+    _importFocusNode.dispose();
+    super.dispose();
+  }
+
   Future<void> _setStatus(
     String message, {
     required _StatusKind kind,
@@ -73,13 +94,10 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
     setState(() {
       _selectedFormat = format;
     });
-    final announcement = format == NoteExportFormat.json
-        ? 'Vybrán formát JSON, úplná záloha.'
-        : 'Vybrán formát čistý text.';
-    unawaited(TtsService.instance.speak(announcement));
+    unawaited(TtsService.instance.speak(_formatDescription(format)));
   }
 
-  Future<void> _exportNotes() async {
+  Future<void> _exportNotes({required bool share}) async {
     if (_busy) return;
     if (_currentNotes.isEmpty) {
       await _setStatus(
@@ -91,7 +109,10 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
 
     setState(() => _busy = true);
     try {
-      final timestamp = DateFormat('yyyy-MM-dd_HH-mm').format(DateTime.now());
+      final now = DateTime.now();
+      final timestamp =
+          '${DateFormat('yyyy-MM-dd_HH-mm-ss-SSS').format(now)}'
+          '-${now.microsecond.toString().padLeft(3, '0')}';
       final extension =
           _selectedFormat == NoteExportFormat.json ? 'json' : 'txt';
       final suggestedName = 'poznamky_$timestamp.$extension';
@@ -100,14 +121,22 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
           ? NoteSerializer.encodeJson(_currentNotes)
           : NoteSerializer.encodeTxt(_currentNotes);
 
-      final outcome = await widget.fileGateway.saveTextFile(
-        suggestedFileName: suggestedName,
-        content: serialized,
-        format: _selectedFormat,
-      );
+      final outcome = share
+          ? await widget.fileGateway.shareTextFile(
+              suggestedFileName: suggestedName,
+              content: serialized,
+              format: _selectedFormat,
+            )
+          : await widget.fileGateway.saveTextFile(
+              suggestedFileName: suggestedName,
+              content: serialized,
+              format: _selectedFormat,
+            );
 
       if (!mounted) return;
-      FocusScope.of(context).requestFocus();
+      if (!share && !supportsAutomaticWindowsSave) {
+        _saveExportFocusNode.requestFocus();
+      }
       if (outcome.cancelled) {
         await _setStatus('Export byl zrušen.', kind: _StatusKind.info);
         return;
@@ -115,6 +144,14 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
 
       final count = _currentNotes.length;
       final fileName = outcome.fileName ?? suggestedName;
+      if (outcome.shared) {
+        await _setStatus(
+          'Soubor $fileName s exportem $count ${_notesNoun(count)} '
+          'je připraven ke sdílení nebo uložení.',
+          kind: _StatusKind.success,
+        );
+        return;
+      }
       await _setStatus(
         'Exportováno $count ${_notesNoun(count)} do souboru $fileName.',
         kind: _StatusKind.success,
@@ -137,7 +174,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
     try {
       final picked = await widget.fileGateway.pickAndReadTextFile();
       if (!mounted) return;
-      FocusScope.of(context).requestFocus();
+      _importFocusNode.requestFocus();
       if (picked == null) {
         await _setStatus('Import byl zrušen.', kind: _StatusKind.info);
         return;
@@ -293,14 +330,16 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
           const Text('Vyberte formát souboru pro uložení poznámek:'),
           const SizedBox(height: 8),
           SegmentedButton<NoteExportFormat>(
-            segments: const [
+            segments: [
               ButtonSegment(
                 value: NoteExportFormat.json,
                 label: Text('JSON (záloha)'),
+                tooltip: _formatDescription(NoteExportFormat.json),
               ),
               ButtonSegment(
                 value: NoteExportFormat.txt,
                 label: Text('TXT (čistý text)'),
+                tooltip: _formatDescription(NoteExportFormat.txt),
               ),
             ],
             selected: {_selectedFormat},
@@ -309,20 +348,43 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            _selectedFormat == NoteExportFormat.json
-                ? 'JSON uloží celý obsah, stav splnění i datum vytvoření.'
-                : 'TXT uloží každou poznámku na jeden řádek jako čitelný text.',
+            _formatDescription(_selectedFormat),
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 12),
+          if (supportsAutomaticWindowsSave) ...[
+            const Text(
+              'Ve Windows se soubor uloží do složky Stažené soubory/Poznamkovnik '
+              'bez otevírání dialogu.',
+            ),
+            const SizedBox(height: 8),
+          ],
           FilledButton.icon(
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
-            onPressed: () => unawaited(_exportNotes()),
+            focusNode: _saveExportFocusNode,
+            onPressed: () => unawaited(_exportNotes(share: false)),
             icon: const Icon(Icons.upload_file),
-            label: const Text('Exportovat poznámky'),
+            label: Text(
+              supportsAutomaticWindowsSave
+                  ? 'Uložit do Stažených souborů'
+                  : 'Uložit do souboru',
+            ),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            onPressed: () => unawaited(_exportNotes(share: true)),
+            icon: const Icon(Icons.share),
+            label: const Text('Sdílet export'),
+          ),
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 24),
+            _StatusCard(message: _statusMessage!, kind: _statusKind),
+          ],
           const SizedBox(height: 28),
           Semantics(
             header: true,
@@ -341,17 +403,11 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
+            focusNode: _importFocusNode,
             onPressed: () => unawaited(_importNotes()),
             icon: const Icon(Icons.download),
             label: const Text('Importovat poznámky ze souboru'),
           ),
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 24),
-            _StatusCard(
-              message: _statusMessage!,
-              kind: _statusKind,
-            ),
-          ],
         ],
       ),
     );
