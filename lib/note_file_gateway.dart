@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
@@ -13,17 +14,19 @@ class FileExportOutcome {
   final bool cancelled;
   final bool shared;
   final String? fileName;
+  final String? folderPath;
 
   const FileExportOutcome._({
     required this.cancelled,
     this.shared = false,
     this.fileName,
+    this.folderPath,
   });
 
   const FileExportOutcome.cancelled() : this._(cancelled: true);
 
-  const FileExportOutcome.saved(String fileName)
-      : this._(cancelled: false, fileName: fileName);
+  const FileExportOutcome.saved(String fileName, {String? folderPath})
+      : this._(cancelled: false, fileName: fileName, folderPath: folderPath);
 
   const FileExportOutcome.shared(String fileName)
       : this._(cancelled: false, shared: true, fileName: fileName);
@@ -70,6 +73,38 @@ class SystemNoteFileGateway implements NoteFileGateway {
     final bytes = Uint8List.fromList(utf8.encode(content));
     final mimeType =
         format == NoteExportFormat.json ? 'application/json' : 'text/plain';
+
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final directoryPath = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Vybrat složku pro export poznámek',
+        windowsOptions: const WindowsOptions(
+          lockParentWindow: true,
+          acceptLabel: 'Vybrat',
+        ),
+      );
+      await AccessibilityBridge().restoreFocus();
+
+      if (directoryPath == null || directoryPath.isEmpty) {
+        return const FileExportOutcome.cancelled();
+      }
+
+      var targetName = suggestedFileName;
+      var targetPath = '$directoryPath${Platform.pathSeparator}$targetName';
+      var counter = 1;
+      final dotIndex = suggestedFileName.lastIndexOf('.');
+      final base = dotIndex > 0
+          ? suggestedFileName.substring(0, dotIndex)
+          : suggestedFileName;
+      final ext = dotIndex > 0 ? suggestedFileName.substring(dotIndex) : '';
+      while (File(targetPath).existsSync()) {
+        targetName = '${base}_$counter$ext';
+        targetPath = '$directoryPath${Platform.pathSeparator}$targetName';
+        counter++;
+      }
+
+      await File(targetPath).writeAsBytes(bytes, flush: true);
+      return FileExportOutcome.saved(targetName, folderPath: directoryPath);
+    }
 
     final uri = await FilePicker.saveFile(
       dialogTitle: 'Uložit exportované poznámky',

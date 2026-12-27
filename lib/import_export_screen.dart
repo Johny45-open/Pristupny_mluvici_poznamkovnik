@@ -139,20 +139,22 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
         return;
       }
 
-      final count = _currentNotes.length;
-      final fileName = outcome.fileName ?? suggestedName;
-      if (outcome.shared) {
-        await _setStatus(
-          'Soubor $fileName s exportem $count ${_notesNoun(count)} '
-          'je připraven ke sdílení nebo uložení.',
-          kind: _StatusKind.success,
-        );
-        return;
-      }
-      await _setStatus(
-        'Exportováno $count ${_notesNoun(count)} do souboru $fileName.',
-        kind: _StatusKind.success,
-      );
+       final count = _currentNotes.length;
+       final fileName = outcome.fileName ?? suggestedName;
+       if (outcome.shared) {
+         await _setStatus(
+           'Soubor $fileName s exportem $count ${_notesNoun(count)} '
+           'je připraven ke sdílení nebo uložení.',
+           kind: _StatusKind.success,
+         );
+         return;
+       }
+       final folder = outcome.folderPath;
+       final message = folder == null || folder.isEmpty
+           ? 'Exportováno $count ${_notesNoun(count)} do souboru $fileName.'
+           : 'Exportováno $count ${_notesNoun(count)} do souboru $fileName '
+               've složce $folder.';
+       await _setStatus(message, kind: _StatusKind.success);
     } catch (error) {
       await _setStatus(
         'Export se nezdařil: $error',
