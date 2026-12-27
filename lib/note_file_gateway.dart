@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accessibility_bridge.dart';
@@ -120,11 +121,17 @@ class SystemNoteFileGateway implements NoteFileGateway {
 
   @override
   Future<FileReadOutcome?> pickAndReadTextFile() async {
-    final files = await FilePicker.pickFiles(
+    var files = await FilePicker.pickFiles(
       dialogTitle: 'Vybrat soubor s poznámkami',
       type: FileType.custom,
       allowedExtensions: ['json', 'txt'],
     );
+    // Obnova ztraceného výběru po ukončení procesu Androidem.
+    if (files.isEmpty && defaultTargetPlatform == TargetPlatform.android) {
+      final android = FilePickerAndroid();
+      final lost = await android.retrieveLostData();
+      files = lost?.files ?? [];
+    }
     await AccessibilityBridge().restoreFocus();
 
     if (files.isEmpty) {
