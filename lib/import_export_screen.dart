@@ -6,7 +6,6 @@ import 'package:intl/intl.dart';
 import 'note.dart';
 import 'note_file_gateway.dart';
 import 'note_serialization.dart';
-import 'local_export_storage.dart';
 import 'tts_service.dart';
 
 enum _StatusKind { info, success, error }
@@ -134,9 +133,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             );
 
       if (!mounted) return;
-      if (!share && !supportsAutomaticWindowsSave) {
-        _saveExportFocusNode.requestFocus();
-      }
+      _saveExportFocusNode.requestFocus();
       if (outcome.cancelled) {
         await _setStatus('Export byl zrušen.', kind: _StatusKind.info);
         return;
@@ -352,13 +349,6 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 12),
-          if (supportsAutomaticWindowsSave) ...[
-            const Text(
-              'Ve Windows se soubor uloží do složky Stažené soubory/Poznamkovnik '
-              'bez otevírání dialogu.',
-            ),
-            const SizedBox(height: 8),
-          ],
           FilledButton.icon(
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
@@ -366,11 +356,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
             focusNode: _saveExportFocusNode,
             onPressed: () => unawaited(_exportNotes(share: false)),
             icon: const Icon(Icons.upload_file),
-            label: Text(
-              supportsAutomaticWindowsSave
-                  ? 'Uložit do Stažených souborů'
-                  : 'Uložit do souboru',
-            ),
+             label: const Text('Uložit do souboru'),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(

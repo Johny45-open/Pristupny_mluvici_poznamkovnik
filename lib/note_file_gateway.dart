@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accessibility_bridge.dart';
-import 'local_export_storage.dart';
 import 'note_serialization.dart';
 
 /// Výsledek exportu souboru.
@@ -68,14 +67,6 @@ class SystemNoteFileGateway implements NoteFileGateway {
     required String content,
     required NoteExportFormat format,
   }) async {
-    if (supportsAutomaticWindowsSave) {
-      final path = await saveTextToWindowsDownloads(
-        fileName: suggestedFileName,
-        content: content,
-      );
-      return FileExportOutcome.saved(path);
-    }
-
     final bytes = Uint8List.fromList(utf8.encode(content));
     final mimeType =
         format == NoteExportFormat.json ? 'application/json' : 'text/plain';
@@ -85,7 +76,10 @@ class SystemNoteFileGateway implements NoteFileGateway {
       fileName: suggestedFileName,
       bytes: bytes,
       mimeType: mimeType,
-      windowsOptions: const WindowsOptions(lockParentWindow: true),
+      windowsOptions: const WindowsOptions(
+        lockParentWindow: true,
+        acceptLabel: 'Uložit',
+      ),
     );
     await AccessibilityBridge().restoreFocus();
 
@@ -125,6 +119,10 @@ class SystemNoteFileGateway implements NoteFileGateway {
       dialogTitle: 'Vybrat soubor s poznámkami',
       type: FileType.custom,
       allowedExtensions: ['json', 'txt'],
+      windowsOptions: const WindowsOptions(
+        lockParentWindow: true,
+        acceptLabel: 'Importovat',
+      ),
     );
     // Obnova ztraceného výběru po ukončení procesu Androidem.
     if (files.isEmpty && defaultTargetPlatform == TargetPlatform.android) {
